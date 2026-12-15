@@ -103,6 +103,21 @@ final class Extensions: NSObject, ObservableObject {
     private let controllerMade: Date
     @Published private(set) var installed: [Installed] = []
     /// The loaded ones, by id.
+    @Published private(set) var blockingID = Store.settings.string(forKey: "extensions.requestBlockingID")
+    @Published private(set) var blockingWarning: String?
+
+    func selectBlocker(_ id: String?) {
+        guard id != blockingID else { return }
+        ExtensionRequestBlocking.stop()
+        blockingWarning = nil
+        blockingID = id
+        Store.settings.set(id, forKey: "extensions.requestBlockingID")
+    }
+
+    func missedRequest(_ reason: String) {
+        if blockingID != nil, blockingWarning == nil { blockingWarning = reason }
+    }
+
     @Published private(set) var contexts: [String: WKWebExtensionContext] = [:]
     /// Bumped when any extension's button changes — icon, badge, enabled.
     @Published private(set) var actionsChanged = 0
@@ -971,7 +986,7 @@ final class Extensions: NSObject, ObservableObject {
         loadTickets[id, default: 0] += 1
         notStarted[id] = nil
         guard let context = contexts[id] else { return false }
-        if let item = installed.first(where: { $0.id == id }), ExtensionRequestBlocking.supports(item) {
+        if blockingID == id {
             ExtensionRequestBlocking.stop()
         }
         var unloaded = false
@@ -1502,6 +1517,7 @@ final class Extensions: NSObject, ObservableObject {
     }
 
     func remove(_ id: String) {
+        if blockingID == id { selectBlocker(nil) }
         unload(id)
         ExtensionCapture.forget(id)
         errors[id] = nil

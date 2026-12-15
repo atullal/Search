@@ -31,4 +31,28 @@ final class ExtensionLimitsTests: XCTestCase {
         let said = Extensions.cantDo(both, macOS: 15) ?? ""
         XCTAssertTrue(said.contains("Can’t block requests") && said.contains("WebAssembly"), said)
     }
+
+    func testQueryRewriteKeepsRequestIdentity() throws {
+        let source = try XCTUnwrap(URL(string: "https://a.test/file?first=1&second=2"))
+        func allowed(_ target: String, method: String = "GET") throws -> Bool {
+            ExtensionRequestBlocking.queryRewrite(from: source, to: try XCTUnwrap(URL(string: target)), method: method)
+        }
+        let cleaned = "https://a.test/file?second=2"
+        XCTAssertTrue(try allowed(cleaned))
+        XCTAssertTrue(try allowed("https://a.test/file", method: "HEAD"))
+        XCTAssertFalse(try allowed(cleaned, method: "POST"))
+        for target in [source.absoluteString, "http://a.test/file", "https://b.test/file",
+                       "https://a.test:8443/file", "https://a.test/other", "https://a.test/file#fragment",
+                       "https://user:pass@a.test/file", "https://a.test/%66ile"] {
+            XCTAssertFalse(try allowed(target), target)
+        }
+    }
+
+    func testOptInStillReportsOtherLimitations() {
+        var both = bitwarden
+        both["permissions"] = ["webRequestBlocking"]
+        let limits = Extensions.cantDo(both, macOS: 15, experimentalRequestBlocking: true) ?? ""
+        XCTAssertTrue(limits.contains("WebAssembly"))
+        XCTAssertFalse(limits.contains("Can’t block requests"))
+    }
 }

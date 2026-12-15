@@ -7311,7 +7311,7 @@ final class Bench {
                     "size": [Double(size.width), Double(size.height)],
                     "least": [Double(StylePanel.least.width), Double(StylePanel.least.height)]])
 
-        case "extensions", "ext-add", "ext-crx", "ext-fetches", "ext-folder", "ext-safari", "ext-press", "ext-remove", "ext-reload", "ext-page", "ext-popup", "ext-menu", "ext-pin", "ext-shot", "ext-answer", "ext-check", "ext-enable", "ext-private", "ext-sites", "capture", "capture-stop":
+        case "extensions", "ext-add", "ext-crx", "ext-fetches", "ext-folder", "ext-safari", "ext-press", "ext-remove", "ext-reload", "ext-page", "ext-popup", "ext-menu", "ext-pin", "ext-shot", "ext-answer", "ext-check", "ext-enable", "ext-private", "ext-sites", "ext-blocking", "capture", "capture-stop":
             guard #available(macOS 15.4, *) else {
                 answer(["error": "extensions need macOS 15.4"])
                 return
@@ -7972,6 +7972,15 @@ final class Bench {
             }
             extensions.setPrivate(id, request["on"] as? Bool ?? true)
             answer(["private": context.hasAccessToPrivateData])
+        case "ext-blocking":
+            guard Store.testing else { answer(["error": "only in a test run"]); return }
+            if let on = request["on"] as? Bool {
+                guard let id = request["id"] as? String,
+                      let item = extensions.installed.first(where: { $0.id == id }), ExtensionRequestBlocking.supports(item)
+                else { answer(["error": "needs a compatible extension"]); return }
+                extensions.selectBlocker(on ? id : nil)
+            }
+            answer(["selected": extensions.blockingID ?? "", "warning": extensions.blockingWarning ?? ""])
         case "ext-sites":
             // Where an extension runs (Settings › Extensions › Runs on): set
             // with "mode" (all, some, click) and "hosts", or "here": true for

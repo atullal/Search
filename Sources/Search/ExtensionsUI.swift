@@ -21,7 +21,6 @@ struct ExtensionsPage: View {
         @ObservedObject var browser: Browser
         @ObservedObject var extensions: Extensions
         @State private var link = ""
-        @State private var experimentalRequestBlocking = Store.settings.bool(forKey: ExtensionRequestBlocking.setting)
 
         var body: some View {
             VStack(alignment: .leading, spacing: 18) {
@@ -82,7 +81,7 @@ struct ExtensionsPage: View {
                         ForEach(Array(extensions.installed.enumerated()), id: \.element.id) { index, item in
                             if index > 0 { Rule() }
                             Row(item: item, extensions: extensions,
-                                experimentalRequestBlocking: experimentalRequestBlocking && ExtensionRequestBlocking.supports(item))
+                                experimentalRequestBlocking: extensions.blockingID == item.id && ExtensionRequestBlocking.supports(item))
                         }
                     }
                     Text("Each extension stays out of private tabs until you allow it in its … menu. One you allow can tell which tabs are private, but may still keep what you visit in them.")
@@ -93,15 +92,15 @@ struct ExtensionsPage: View {
 
                 Recorders()
 
-                if extensions.installed.contains(where: ExtensionRequestBlocking.supports) {
+                ForEach(extensions.installed.filter { ExtensionRequestBlocking.supports($0) }, id: \.id) { item in
                     Card {
-                        Line("Experimental uBlock Origin request blocking", "Let full uBlock Origin cancel requests and rewrite URL queries from the main frame of regular tabs.") {
-                            Switch(on: $experimentalRequestBlocking)
+                        Line("Experimental request blocking · \(item.name)", "Reload regular tabs to apply. Uses Web Inspector for HTTP(S) requests. Redirects, WebSockets and worker requests can bypass filtering. Response header changes aren’t supported.") {
+                            Switch(on: Binding(get: { extensions.blockingID == item.id },
+                                               set: { extensions.selectBlocker($0 ? item.id : nil) }))
                         }
-                    }
-                    .onChange(of: experimentalRequestBlocking) { _, on in
-                        Store.settings.set(on, forKey: ExtensionRequestBlocking.setting)
-                        if !on { ExtensionRequestBlocking.stop() }
+                        if extensions.blockingID == item.id, let warning = extensions.blockingWarning {
+                            Text(warning).font(.system(size: 12)).foregroundStyle(Palette.unsafe)
+                        }
                     }
                 }
 

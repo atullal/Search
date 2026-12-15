@@ -2583,7 +2583,11 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     private func whenExternalReady(for url: URL, token: UInt64, _ load: @escaping (Tab) -> Void) {
         guard #available(macOS 15.4, *), !shy || carriesExtensions else { return load(self) }
         let extensions = Extensions.shared
-        let ids = extensions.pendingExternalIDs(for: url)
+        var ids = extensions.pendingExternalIDs(for: url)
+        if !shy, extensions.starting, let id = extensions.blockingID, extensions.contexts[id] == nil,
+           extensions.installed.contains(where: { $0.id == id && $0.enabled }), ["http", "https"].contains(url.scheme) {
+            ids.insert(id)
+        }
         guard !ids.isEmpty else { return load(self) }
         waitingForExternal = token
         extensions.whenLoaded(ids: ids, within: Extensions.externalStartupLimit) { [weak self] in
@@ -2870,6 +2874,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     @discardableResult
     func recoverFromCrash(_ end: PageEnd = .unknown, at now: Date = Date()) -> Bool {
         guard let address else { return false }
+        if #available(macOS 15.4, *) { (built?.requestBlocking as? ExtensionRequestBlocking)?.disconnect() }
         guard crashes.another(at: now) else {
             failure = end.message
             dead = true
@@ -3571,6 +3576,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         }
         DevToolsPackages.unload(web)
         (delegate as? Browser)?.cancelDisplay(for: web)
+        if #available(macOS 15.4, *) { (built?.requestBlocking as? ExtensionRequestBlocking)?.disconnect() }
         built = nil
         // A process too busy to hear the view go would outlive it (#1264).
         Stuck.watch(web)
