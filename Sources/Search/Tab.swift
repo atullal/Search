@@ -2556,12 +2556,15 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
                 guard let tab, tab.loadGeneration == token else { return }
                 // Out of sight, in its turn (LoadTurns).
                 let view = tab.web
-                view.inTurn { [weak tab, weak view] in
-                    guard let tab, let view, tab.loadGeneration == token, tab.built === view else { return false }
-                    view.open(url)
-                    // Back, from a page that came out of one of Search's own, goes there.
-                    tab.steps()
-                    return true
+                tab.withExtensionRequestBlocking(view, url: url) { [weak tab, weak view] in
+                    guard let tab, let view else { return }
+                    view.inTurn { [weak tab, weak view] in
+                        guard let tab, let view, tab.loadGeneration == token, tab.built === view else { return false }
+                        view.open(url)
+                        // Back, from a page that came out of one of Search's own, goes there.
+                        tab.steps()
+                        return true
+                    }
                 }
             }
             SharedSignIns.beforeLoad(in: tab.store) { ready() }
@@ -2570,6 +2573,11 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     }
 
     private var waitingForExternal: UInt64?
+
+    private func withExtensionRequestBlocking(_ view: PageView, url: URL?, load: @escaping @MainActor () -> Void) {
+        if #available(macOS 15.4, *), let url { ExtensionRequestBlocking.prepare(self, view: view, url: url, then: load) }
+        else { load() }
+    }
 
     /// At launch a page may need an extension's bridge from its first script.
     private func whenExternalReady(for url: URL, token: UInt64, _ load: @escaping (Tab) -> Void) {
@@ -2888,7 +2896,11 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
             // Not before Shield's list is ready, at launch (see Shield.whenReady).
             Shield.shared.whenReady { [weak tab] in
                 guard let view else { return }
-                tab?.continueLoadAndVerify(url, state: state, view: view, token: token, waited: false)
+                guard let tab else { return }
+                tab.withExtensionRequestBlocking(view, url: url) { [weak tab, weak view] in
+                    guard let view else { return }
+                    tab?.continueLoadAndVerify(url, state: state, view: view, token: token, waited: false)
+                }
             }
         }
         // Waking, its sign-ins first: session cookies lost with a network
@@ -3123,7 +3135,11 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         // The failure stays up until that load arrives or fails again.
         if let failedAt, failure != nil, built != nil {
             loadGeneration &+= 1
-            web.open(failedAt)
+            let token = loadGeneration, view = web
+            withExtensionRequestBlocking(view, url: failedAt) { [weak self, weak view] in
+                guard let self, let view, self.loadGeneration == token, self.built === view else { return }
+                view.open(failedAt)
+            }
             return
         }
         // Try again on a page that kept crashing: its process is gone, so
@@ -3137,16 +3153,19 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
         // Out of sight, in its turn (LoadTurns).
         loadGeneration &+= 1
         let token = loadGeneration, view = web, again = address.flatMap { hollow || $0.isFileURL ? $0 : nil }
-        view.inTurn { [weak self, weak view] in
-            guard let self, let view, self.loadGeneration == token, self.built === view else { return false }
-            if let again {
-                view.open(again)
-            } else if fromOrigin {
-                view.reloadFromOrigin()
-            } else {
-                view.reload()
+        withExtensionRequestBlocking(view, url: again ?? view.url) { [weak self, weak view] in
+            guard let self, let view else { return }
+            view.inTurn { [weak self, weak view] in
+                guard let self, let view, self.loadGeneration == token, self.built === view else { return false }
+                if let again {
+                    view.open(again)
+                } else if fromOrigin {
+                    view.reloadFromOrigin()
+                } else {
+                    view.reload()
+                }
+                return true
             }
-            return true
         }
     }
     var siteDataReloadAddress: URL? {
@@ -3814,6 +3833,7 @@ final class MiddleRelay: NSObject, WKScriptMessageHandler {
 
 /// A web view that reads the two-finger swipe for itself.
 final class PageView: WKWebView, NSTextContent {
+    var requestBlocking: AnyObject?
     // WKWebView is itself the AppKit text-input client while a DOM input is
     // focused. Annotate that responder; never move the caret to a second field.
     private var requestedContentType: NSTextContentType?

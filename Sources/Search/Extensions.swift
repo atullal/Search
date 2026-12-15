@@ -933,8 +933,9 @@ final class Extensions: NSObject, ObservableObject {
     /// WebAssembly isn't supported (#1383, #716). On macOS 26 it runs. It is
     /// WebKit's to allow; said here so the extension isn't taken for broken.
     static func cantDo(_ manifest: [String: Any],
-                       macOS: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) -> String? {
-        let limits = [blocking(manifest), wasm(manifest, macOS: macOS)].compactMap { $0 }
+                       macOS: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion,
+                       experimentalRequestBlocking: Bool = false) -> String? {
+        let limits = [experimentalRequestBlocking ? nil : blocking(manifest), wasm(manifest, macOS: macOS)].compactMap { $0 }
         return limits.isEmpty ? nil : limits.joined(separator: " ")
     }
 
@@ -970,6 +971,9 @@ final class Extensions: NSObject, ObservableObject {
         loadTickets[id, default: 0] += 1
         notStarted[id] = nil
         guard let context = contexts[id] else { return false }
+        if let item = installed.first(where: { $0.id == id }), ExtensionRequestBlocking.supports(item) {
+            ExtensionRequestBlocking.stop()
+        }
         var unloaded = false
         do { try controller.unload(context); unloaded = true } catch {}
         // All paths retire the same endpoint: recovery, reload, disable and

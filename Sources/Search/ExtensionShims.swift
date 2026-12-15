@@ -1145,6 +1145,7 @@ enum ExtensionShims {
       // went out (the Cookie header only to one that asked for
       // "extraHeaders", as in Chrome).
       const ownRequests = { onBeforeSendHeaders: [], onSendHeaders: [] };
+      const blockingRequests = new Map();
       // A match pattern against an address, as webRequest's filter reads one.
       const patternMatches = (pattern, url) => {
         if (pattern === "<all_urls>") return /^https?:$/.test(url.protocol);
@@ -5152,6 +5153,7 @@ enum ExtensionShims {
         if (typeof target.removeListener === "function") {
           const remove = target.removeListener.bind(target);
           put(target, "removeListener", (listener) => {
+            if (key === "onBeforeRequest") blockingRequests.delete(listener);
             if (own) for (let i = own.length - 1; i >= 0; i--) if (own[i].listener === listener) own.splice(i, 1);
             const wrapped = (key === "onCompleted" && completedLine.get(listener)) || chromeLine.get(listener) || listener;
             if (key === "onCompleted") { unwatchTabs(listener); completedLine.delete(listener); }
@@ -5163,6 +5165,9 @@ enum ExtensionShims {
           put(target, "hasListener", (listener) => has((key === "onCompleted" && completedLine.get(listener)) || chromeLine.get(listener) || listener));
         }
         put(target, "addListener", (listener, filter, spec) => {
+          if (key === "onBeforeRequest" && typeof listener === "function" && spec?.includes("blocking")) {
+            blockingRequests.set(listener, filter);
+          }
           // WebKit can't read ws:// and wss:// patterns, and refuses the
           // whole listener over one; Chrome watches sockets too. The
           // listener is kept for everything else.
@@ -5200,6 +5205,31 @@ enum ExtensionShims {
             late(e);
           }
         });
+      }
+
+      // Search calls this in the extension's own background page while a
+      // request is paused. Use the same listener the extension registered.
+      if (root.location?.origin + "/" === chrome.runtime?.getURL?.("/")) {
+        Object.defineProperty(root, "__searchRequestDecision", {value: async (details, tabURL, index) => {
+          if (!blockingRequests.size) return null;
+          const tabs = (await chrome.tabs.query({})).filter((tab) => tab.url === tabURL && tab.index === index);
+          if (tabs.length !== 1) return null;
+          const tab = tabs[0];
+          const address = new URL(details.url);
+          details = { ...details, tabId: tab.id, frameId: 0, parentFrameId: -1, timeStamp: Date.now() };
+          for (const [listener, filter] of blockingRequests) {
+            if (!filter?.urls?.some((pattern) => patternMatches(pattern, address))) continue;
+            if (filter.types && !filter.types.includes(details.type)) continue;
+            if (filter.tabId != null && filter.tabId !== tab.id) continue;
+            if (filter.windowId != null && filter.windowId !== tab.windowId) continue;
+            try {
+              const decision = await listener({ ...details });
+              if (decision?.cancel === true) return { cancel: true };
+              if (typeof decision?.redirectUrl === "string") return { redirect: decision.redirectUrl };
+            } catch {}
+          }
+          return null;
+        }});
       }
 
       // A file injected into a website's isolated world runs with no shim

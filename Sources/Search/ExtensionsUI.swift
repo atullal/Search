@@ -21,6 +21,7 @@ struct ExtensionsPage: View {
         @ObservedObject var browser: Browser
         @ObservedObject var extensions: Extensions
         @State private var link = ""
+        @State private var experimentalRequestBlocking = Store.settings.bool(forKey: ExtensionRequestBlocking.setting)
 
         var body: some View {
             VStack(alignment: .leading, spacing: 18) {
@@ -80,7 +81,8 @@ struct ExtensionsPage: View {
                     Card {
                         ForEach(Array(extensions.installed.enumerated()), id: \.element.id) { index, item in
                             if index > 0 { Rule() }
-                            Row(item: item, extensions: extensions)
+                            Row(item: item, extensions: extensions,
+                                experimentalRequestBlocking: experimentalRequestBlocking && ExtensionRequestBlocking.supports(item))
                         }
                     }
                     Text("Each extension stays out of private tabs until you allow it in its … menu. One you allow can tell which tabs are private, but may still keep what you visit in them.")
@@ -90,6 +92,18 @@ struct ExtensionsPage: View {
                 }
 
                 Recorders()
+
+                if extensions.installed.contains(where: ExtensionRequestBlocking.supports) {
+                    Card {
+                        Line("Experimental uBlock Origin request blocking", "Let full uBlock Origin cancel requests and rewrite URL queries from the main frame of regular tabs.") {
+                            Switch(on: $experimentalRequestBlocking)
+                        }
+                    }
+                    .onChange(of: experimentalRequestBlocking) { _, on in
+                        Store.settings.set(on, forKey: ExtensionRequestBlocking.setting)
+                        if !on { ExtensionRequestBlocking.stop() }
+                    }
+                }
 
                 Card {
                     Line("Load an unpacked extension", "A folder with a manifest.json — your own, or one exported from another browser. Reload picks up what you've changed in it since.") {
@@ -186,6 +200,7 @@ struct ExtensionsPage: View {
     private struct Row: View {
         let item: Installed
         @ObservedObject var extensions: Extensions
+        let experimentalRequestBlocking: Bool
         @State private var hovering = false
 
         var body: some View {
@@ -222,7 +237,8 @@ struct ExtensionsPage: View {
                                 .textSelection(.enabled)
                         }
                         // Running, but without what it is for (#1208).
-                        if let limit = context.flatMap({ Extensions.cantDo($0.webExtension.manifest) }) {
+                        if let limit = context.flatMap({ Extensions.cantDo($0.webExtension.manifest,
+                                                                          experimentalRequestBlocking: experimentalRequestBlocking) }) {
                             Text(limit)
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(Palette.unsafe)
